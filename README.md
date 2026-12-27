@@ -1,23 +1,35 @@
+<div align="center">
+
 # @iconfigly/sdk (`iconfigly-sdk-js`)
 
-Zero-dependency Node.js and TypeScript SDK for **iconfigly** — load atomic runtime configuration bundles, poll for approved updates with conditional HTTP `ETag` (`304 Not Modified`), emit typed reload/rotation events, and report jittered instance heartbeats with graceful shutdown deregistration.
+**Zero-dependency Node.js & TypeScript SDK for iconfigly runtime bundles, ETag polling, and fleet telemetry.**
+
+[![Release](https://img.shields.io/badge/release-v1.0.1-A7F175?style=flat-square&labelColor=0e1318)](https://github.com/PathumSandeepa/iconfigly-sdk-js/releases)
+[![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A520-5FA04E?style=flat-square&logo=node.js&logoColor=white&labelColor=0e1318)](https://nodejs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white&labelColor=0e1318)](https://www.typescriptlang.org/)
+[![Dependencies](https://img.shields.io/badge/runtime_deps-0-A7F175?style=flat-square&labelColor=0e1318)](#key-features)
+[![License: MIT](https://img.shields.io/badge/license-MIT-white?style=flat-square&labelColor=0e1318)](https://opensource.org/licenses/MIT)
+
+[Live Docs](https://pathumsandeepa.github.io/iconfigly-docs/docs#polyglot-sdks) &middot; [Backend API](https://github.com/PathumSandeepa/iconfigly-api) &middot; [Releases](https://github.com/PathumSandeepa/iconfigly-sdk-js/releases)
+
+</div>
 
 ---
 
-## Features
+## Overview
 
-- **Zero Runtime Dependencies**: Built exclusively on native Node.js (`>=20`) APIs (`fetch`, `EventEmitter`, `node:crypto`, `node:os`, `AbortController`).
-- **Dual ESM & CJS Builds**: Ships clean TypeScript declarations alongside both `dist/esm` and `dist/cjs` outputs.
-- **Conditional ETag Polling**: Sends `If-None-Match` on background polls so unchanged bundles return `304 Not Modified` without re-fetching secrets.
-- **Private Secret Storage**: Keeps the active `RuntimeBundle` inside a private `#bundle` class field to prevent accidental `console.log(client)` secret dumps.
-- **Jittered Heartbeats & Clean Shutdown**: Reports `POST /api/v1/telemetry/heartbeat` with `.unref()` timers, triggers refreshes when `reload_required` or `latest_etag` changes, and attaches `SIGTERM`/`SIGINT` handlers to call `POST /api/v1/telemetry/deregister`.
+`@iconfigly/sdk` connects Node.js and TypeScript microservices to **iconfigly** with **zero external runtime dependencies**. Load atomic configuration snapshots at startup, read typed values synchronously in $O(1)$ time, poll efficiently with conditional `ETag` (`304 Not Modified`), react to live rotation events, and report jittered heartbeats with graceful `SIGTERM`/`SIGINT` deregistration.
 
 ---
 
-## Requirements
+## Key Features
 
-- **Node.js**: `>= 20` (tested on Node.js 26 in CI)
-- **TypeScript** (optional, for consumers): `>= 5.x`
+- **Zero Runtime Dependencies**: Built solely on native Node.js (`>=20`) APIs (`fetch`, `EventEmitter`, `node:crypto`, `node:os`, `AbortController`).
+- **Dual ESM & CJS Output**: Ships typed declarations alongside both `dist/esm` and `dist/cjs` builds.
+- **Conditional `ETag` Caching**: Sends `If-None-Match` so unchanged polls return `304 Not Modified` without hitting OpenBao.
+- **Private `#bundle` Field**: Stores resolved secrets in an ES private field so accidental `console.log(client)` never leaks sensitive values.
+- **Event-Driven Updates**: Emits `configUpdated`, `secretRotated`, `driftDetected`, and `error` events.
+- **Graceful Lifecycle**: Uses `.unref()` timers with ±15% uniform jitter and auto-deregisters on `SIGTERM` / `SIGINT`.
 
 ---
 
@@ -54,64 +66,44 @@ client.on("error", (err) => {
 
 await client.load();
 
-// O(1) synchronous reads from the active in-memory snapshot
+// O(1) synchronous reads from active snapshot
 const logLevel = client.get("LOG_LEVEL", "info");
-const retryCount = client.getNumber("PAYMENT_RETRY_COUNT", 3);
-const featureOn = client.getBoolean("ENABLE_INSTANT_REFUNDS", false);
+const retries = client.getNumber("PAYMENT_RETRY_COUNT", 3);
+const instantRefunds = client.getBoolean("ENABLE_INSTANT_REFUNDS", false);
 const flags = client.getJSON<Record<string, boolean>>("FEATURE_FLAGS", {});
 const dbMeta = client.getResource("payments-db");
 const dbPassword = client.getSecret("DB_PASSWORD");
 
-// Gracefully stop background loops and deregister instance
+// Clean shutdown & instance deregistration
 await client.close();
 ```
 
 ---
 
-## API Overview
-
-### `IconfiglyOptions`
+## Configuration Options (`IconfiglyOptions`)
 
 | Option | Required | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `apiUrl` | Yes | — | iconfigly API base URL |
-| `token` | Yes | — | Personal Access Token (`icfg_pat_...`) |
-| `project` | Yes | — | Project slug |
-| `service` | Yes | — | Service slug |
-| `environment` | Yes | — | Environment slug (`dev`, `qa`, `uat`, `prod`) |
+| :--- | :---: | :--- | :--- |
+| `apiUrl` | **Yes** | — | iconfigly API base URL |
+| `token` | **Yes** | — | Personal Access Token (`icfg_pat_...`) |
+| `project` | **Yes** | — | Project slug |
+| `service` | **Yes** | — | Service slug |
+| `environment` | **Yes** | — | Environment slug (`dev`, `qa`, `uat`, `prod`) |
 | `instanceId` | No | `<hostname>-<uuid8>` | Unique instance identifier |
 | `hostname` | No | `os.hostname()` | Reported instance hostname |
 | `clientVersion` | No | `1.0.0` | Reported SDK version |
 | `deploymentVersion` | No | `""` | Application version / Git SHA |
-| `resolveSecrets` | No | `false` | Resolve attached KV v2 secrets from OpenBao |
-| `pollIntervalMs` | No | `30000` | Bundle poll interval in ms (±15% jitter) |
-| `heartbeatIntervalMs` | No | `30000` | Heartbeat interval in ms (±15% jitter) |
-| `requestTimeoutMs` | No | `5000` | Per-request timeout in ms |
-| `enableBackgroundPolling` | No | `true` | Start background ETag poller & heartbeat reporter |
-| `registerSignalHandlers` | No | `true` | Auto-close on `SIGTERM` and `SIGINT` |
-| `fetchImpl` | No | `globalThis.fetch` | Custom `fetch` implementation (useful in tests) |
-
-### Key Methods
-
-- `load(): Promise<RuntimeBundle>` — Fetches the initial bundle, attaches signal handlers, and starts background loops.
-- `refresh(): Promise<boolean>` — Performs a conditional `If-None-Match` fetch; returns `true` if updated.
-- `sendHeartbeat(): Promise<HeartbeatResponse>` — Sends an immediate heartbeat and refreshes if drifted.
-- `get(key, defaultVal?)`, `getNumber(key, defaultVal?)`, `getBoolean(key, defaultVal?)`, `getJSON<T>(key, defaultVal?)` — Typed reads from `flat_env` / `configs`.
-- `getResource(slug)` — Returns a shallow copy of bound resource metadata.
-- `getSecret(refKey)` — Reads a resolved secret from the active bundle.
-- `getETag()`, `getVersionVector()` — Inspects current snapshot metadata.
-- `close(): Promise<void>` — Stops timers, detaches signal handlers, and deregisters the instance.
-
-### Events
-
-- `configUpdated` — `{ bundle, changedKeys, previousETag }`
-- `secretRotated` — `{ bundle, rotatedKeys, previousSecretVersions }`
-- `driftDetected` — `HeartbeatResponse`
-- `error` — `Error` (only emitted when an `error` listener is attached)
+| `resolveSecrets` | No | `false` | Resolve OpenBao KV v2 secrets in bundle |
+| `pollIntervalMs` | No | `30000` | Bundle poll interval (ms, ±15% jitter) |
+| `heartbeatIntervalMs` | No | `30000` | Heartbeat interval (ms, ±15% jitter) |
+| `requestTimeoutMs` | No | `5000` | Per-request timeout (ms) |
+| `enableBackgroundPolling` | No | `true` | Start background ETag & heartbeat loops |
+| `registerSignalHandlers` | No | `true` | Auto-close on `SIGTERM` / `SIGINT` |
+| `fetchImpl` | No | `globalThis.fetch` | Injectable `fetch` for tests |
 
 ---
 
-## Development & Testing
+## Testing & Build
 
 ```bash
 npm ci
@@ -120,7 +112,7 @@ npm test
 npm run build
 ```
 
-Or run inside Docker from `iconfigly-infra`:
+Via Docker Compose (from `iconfigly-infra`):
 
 ```bash
 docker compose --profile tools run --rm sdk-test
@@ -132,14 +124,30 @@ docker compose --profile tools run --rm sdk-test
 
 ```text
 src/
-├── index.ts                 # Public exports
-├── types.ts                 # Types, errors, AbortSignal & RFC 9457 helpers
-├── client.ts                # IconfiglyClient with private #bundle snapshot
-├── poller.ts                # Jittered ETag poller and bundle diff utilities
-└── heartbeat.ts             # Heartbeat reporter and deregister client
-test/client.test.ts          # node:test contract tests
-.github/workflows/release.yml
+├── index.ts                  # Public exports
+├── types.ts                  # Interfaces, errors & RFC 9457 helpers
+├── client.ts                 # IconfiglyClient (private #bundle, events, typed getters)
+├── poller.ts                 # Jittered ETag poller & key diff helpers
+└── heartbeat.ts              # Heartbeat reporter & deregister client
+test/client.test.ts           # node:test contract suite
+.github/workflows/release.yml # CI check & GitHub Release workflow
 ```
+
+---
+
+## Ecosystem
+
+| Repository | Role |
+| :--- | :--- |
+| [**iconfigly-sdk-js**](https://github.com/PathumSandeepa/iconfigly-sdk-js) | Zero-dependency Node.js / TypeScript SDK *(this repo)* |
+| [iconfigly-sdk-go](https://github.com/PathumSandeepa/iconfigly-sdk-go) | Zero-dependency Go SDK |
+| [iconfigly-sdk-ja](https://github.com/PathumSandeepa/iconfigly-sdk-ja) | Java 21 & Spring Boot 3.4 Starter SDK |
+| [iconfigly-cli](https://github.com/PathumSandeepa/iconfigly-cli) | Cross-platform Go CLI |
+| [iconfigly-api](https://github.com/PathumSandeepa/iconfigly-api) | Go 1.27 modular monolith control-plane API |
+| [iconfigly-web](https://github.com/PathumSandeepa/iconfigly-web) | Next.js 16 web console |
+| [iconfigly-infra](https://github.com/PathumSandeepa/iconfigly-infra) | Docker Compose stack & tool runners |
+| [iconfigly-docs](https://github.com/PathumSandeepa/iconfigly-docs) | Marketing site, docs & 9-phase blueprints |
+| [iconfigly-operator](https://github.com/PathumSandeepa/iconfigly-operator) | Kubernetes Operator (Phase 5) |
 
 ---
 
